@@ -12,6 +12,10 @@ let spotifyAccessToken = "";
 async function getSpotifyAccessToken() {
   if (spotifyAccessToken) return spotifyAccessToken;
   
+  console.log('Getting Spotify access token...');
+  console.log('Client ID present:', !!SPOTIFY_CLIENT_ID);
+  console.log('Client Secret present:', !!SPOTIFY_CLIENT_SECRET);
+  
   try {
     const response = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
@@ -23,10 +27,13 @@ async function getSpotifyAccessToken() {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to get Spotify token: ${response.statusText}`);
+      const errorText = await response.text();
+      console.error('Spotify token error response:', errorText);
+      throw new Error(`Failed to get Spotify token: ${response.status} ${response.statusText}`);
     }
 
     const data = await response.json();
+    console.log('Successfully got Spotify access token');
     spotifyAccessToken = data.access_token;
     
     // Refresh token before it expires
@@ -54,11 +61,20 @@ async function searchSpotifyPlaylists(query: string, limit = 20) {
     );
 
     if (!response.ok) {
-      throw new Error(`Spotify API error: ${response.statusText}`);
+      const errorText = await response.text();
+      console.error('Spotify API error response:', errorText);
+      throw new Error(`Spotify API error: ${response.status} ${response.statusText}`);
     }
 
     const data = await response.json();
-    return data.playlists.items;
+    console.log('Spotify API response:', JSON.stringify(data, null, 2));
+    
+    if (!data.playlists || !data.playlists.items) {
+      console.error('Unexpected Spotify API response structure:', data);
+      return [];
+    }
+    
+    return data.playlists.items.filter((item: any) => item && item.id);
   } catch (error) {
     console.error('Error searching Spotify playlists:', error);
     throw error;
@@ -149,20 +165,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
             // Save playlists to storage
             const savedPlaylists = [];
             for (const playlist of spotifyPlaylists) {
+              if (!playlist || !playlist.id) {
+                console.log('Skipping invalid playlist:', playlist);
+                continue;
+              }
+              
               const playlistData = {
                 id: playlist.id,
-                name: playlist.name,
-                description: playlist.description,
-                coverImage: playlist.images?.[0]?.url,
-                trackCount: playlist.tracks.total,
+                name: playlist.name || 'Untitled Playlist',
+                description: playlist.description || null,
+                coverImage: playlist.images?.[0]?.url || null,
+                trackCount: playlist.tracks?.total || 0,
                 duration: "0m", // Will be calculated if needed
-                owner: playlist.owner.display_name,
+                owner: playlist.owner?.display_name || 'Unknown',
                 likes: playlist.followers?.total || 0,
-                spotifyUrl: playlist.external_urls.spotify
+                spotifyUrl: playlist.external_urls?.spotify || `https://open.spotify.com/playlist/${playlist.id}`
               };
               
-              const savedPlaylist = await storage.createPlaylist(playlistData);
-              savedPlaylists.push(savedPlaylist);
+              try {
+                const savedPlaylist = await storage.createPlaylist(playlistData);
+                savedPlaylists.push(savedPlaylist);
+              } catch (dbError) {
+                console.error('Error saving playlist to database:', dbError);
+                // Continue with next playlist instead of failing completely
+              }
             }
             
             assistantResponse = `I found ${savedPlaylists.length} great playlists for you! Here are my top recommendations:`;
