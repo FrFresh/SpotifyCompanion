@@ -1,4 +1,6 @@
 import { users, messages, playlists, tracks, type User, type InsertUser, type Message, type InsertMessage, type Playlist, type InsertPlaylist, type Track, type InsertTrack } from "@shared/schema";
+import { db } from "./db";
+import { eq } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: number): Promise<User | undefined>;
@@ -16,97 +18,78 @@ export interface IStorage {
   getTracksByPlaylist(playlistId: string): Promise<Track[]>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<number, User>;
-  private messages: Map<number, Message>;
-  private playlists: Map<string, Playlist>;
-  private tracks: Map<string, Track>;
-  private currentUserId: number;
-  private currentMessageId: number;
-
-  constructor() {
-    this.users = new Map();
-    this.messages = new Map();
-    this.playlists = new Map();
-    this.tracks = new Map();
-    this.currentUserId = 1;
-    this.currentMessageId = 1;
-  }
-
+export class DatabaseStorage implements IStorage {
   async getUser(id: number): Promise<User | undefined> {
-    return this.users.get(id);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user || undefined;
   }
 
   async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user || undefined;
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const id = this.currentUserId++;
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db
+      .insert(users)
+      .values(insertUser)
+      .returning();
     return user;
   }
 
   async createMessage(insertMessage: InsertMessage): Promise<Message> {
-    const id = this.currentMessageId++;
-    const message: Message = { 
-      ...insertMessage, 
-      id, 
-      timestamp: new Date(),
-      userId: insertMessage.userId || null,
-      playlistData: insertMessage.playlistData || null
-    };
-    this.messages.set(id, message);
+    const [message] = await db
+      .insert(messages)
+      .values(insertMessage)
+      .returning();
     return message;
   }
 
   async getMessages(limit = 50): Promise<Message[]> {
-    const allMessages = Array.from(this.messages.values())
-      .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-    return allMessages.slice(-limit);
+    const messageList = await db
+      .select()
+      .from(messages)
+      .orderBy(messages.timestamp)
+      .limit(limit);
+    return messageList;
   }
 
   async createPlaylist(insertPlaylist: InsertPlaylist): Promise<Playlist> {
-    const playlist: Playlist = { 
-      ...insertPlaylist,
-      description: insertPlaylist.description || null,
-      coverImage: insertPlaylist.coverImage || null,
-      likes: insertPlaylist.likes || 0
-    };
-    this.playlists.set(playlist.id, playlist);
+    const [playlist] = await db
+      .insert(playlists)
+      .values(insertPlaylist)
+      .returning();
     return playlist;
   }
 
   async getPlaylist(id: string): Promise<Playlist | undefined> {
-    return this.playlists.get(id);
+    const [playlist] = await db.select().from(playlists).where(eq(playlists.id, id));
+    return playlist || undefined;
   }
 
   async searchPlaylists(query: string): Promise<Playlist[]> {
-    const lowerQuery = query.toLowerCase();
-    return Array.from(this.playlists.values()).filter(
-      playlist => 
-        playlist.name.toLowerCase().includes(lowerQuery) ||
-        (playlist.description && playlist.description.toLowerCase().includes(lowerQuery))
-    );
+    const playlistList = await db
+      .select()
+      .from(playlists)
+      .where(eq(playlists.name, query)); // Simple search for now
+    return playlistList;
   }
 
   async createTrack(insertTrack: InsertTrack): Promise<Track> {
-    const track: Track = { 
-      ...insertTrack,
-      playlistId: insertTrack.playlistId || null
-    };
-    this.tracks.set(track.id, track);
+    const [track] = await db
+      .insert(tracks)
+      .values(insertTrack)
+      .returning();
     return track;
   }
 
   async getTracksByPlaylist(playlistId: string): Promise<Track[]> {
-    return Array.from(this.tracks.values()).filter(
-      track => track.playlistId === playlistId
-    );
+    const trackList = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.playlistId, playlistId));
+    return trackList;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
